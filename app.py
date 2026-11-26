@@ -307,9 +307,20 @@ def tiktok():
 
 @app.route('/downloads/<path:filename>')
 def serve_downloaded_file(filename):
-  return send_from_directory(
+  file_path = os.path.join(DOWNLOAD_DIR, filename)
+  response = send_from_directory(
       DOWNLOAD_DIR, filename, as_attachment=True, download_name=filename
   )
+
+  @response.call_on_close
+  def cleanup_after_send():
+    try:
+      if os.path.exists(file_path):
+        os.remove(file_path)
+    except Exception as e:
+      print(f'[File Delete Error]: {e}')
+
+  return response
 
 
 @app.route('/history', methods=['GET'])
@@ -499,7 +510,9 @@ def download_video():
           None, [(s_val, e_val)]
       )
     except Exception as e:
-      print(f'Range Error: {e}')
+      shutil.rmtree(task_download_dir, ignore_errors=True)
+      q.put({'percent': 0, 'status': 'error', 'error': str(e)})
+      return jsonify({'error': str(e)}), 500
 
   try:
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
