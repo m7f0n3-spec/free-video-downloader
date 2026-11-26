@@ -186,27 +186,53 @@ elif YOUTUBE_COOKIES_BASE64:
     print(f'Failed to load cookies: {e}')
 
 
-def fetch_po_token():
+PO_TOKEN_CACHE = {'token': None, 'expires_at': 0}
+PO_TOKEN_LOCK = threading.Lock()
+
+
+def fetch_po_token(force_refresh=False):
   if PO_TOKEN:
     return PO_TOKEN
-  try:
-    js_script = os.path.join(os.path.dirname(__file__), 'generate-token.js')
-    if os.path.exists(js_script):
-      res = subprocess.run(
-          ['node', js_script], capture_output=True, text=True, timeout=10
-      )
-      if res.returncode == 0:
-        data = json.loads(res.stdout)
-        return data.get('poToken')
-  except Exception as e:
-    print(f'Error executing generate-token.js: {e}')
-  return None
+
+  now = time.time()
+  with PO_TOKEN_LOCK:
+    if (
+        not force_refresh
+        and PO_TOKEN_CACHE['token']
+        and now < PO_TOKEN_CACHE['expires_at']
+    ):
+      return PO_TOKEN_CACHE['token']
+
+    try:
+      js_script = os.path.join(os.path.dirname(__file__), 'generate-token.js')
+      if os.path.exists(js_script) and shutil.which('node'):
+        res = subprocess.run(
+            ['node', js_script], capture_output=True, text=True, timeout=12
+        )
+        if res.returncode == 0 and res.stdout.strip():
+          data = json.loads(res.stdout.strip().splitlines()[-1])
+          token = data.get('poToken')
+          if token:
+            PO_TOKEN_CACHE['token'] = token
+            # بۆ ٣ کاتژمێر کاش دەکرێت تا خاو نەبێتەوە
+            PO_TOKEN_CACHE['expires_at'] = now + (3 * 3600)
+            return token
+        elif res.stderr:
+          print(f'[PO Token Warning]: {res.stderr.strip()}')
+    except Exception as e:
+      print(f'Error executing generate-token.js: {e}')
+
+  return PO_TOKEN_CACHE['token']
 
 
 def get_base_ydl_opts(url=None):
+  is_youtube = bool(
+      url and ('youtube.com' in url or 'youtu.be' in url or 'shorts' in url)
+  )
+
   yt_extractor_args = {
       'youtube': {
-          'player_client': ['ios', 'android'],
+          'player_client': ['mweb', 'android', 'web_safari'],
       },
       'tiktok': {
           'app_version': '35.1.1',
@@ -215,9 +241,10 @@ def get_base_ydl_opts(url=None):
       },
   }
 
-  current_po_token = fetch_po_token()
-  if current_po_token:
-    yt_extractor_args['youtube']['po_token'] = [current_po_token]
+  if is_youtube:
+    current_po_token = fetch_po_token()
+    if current_po_token:
+      yt_extractor_args['youtube']['po_token'] = [current_po_token]
 
   opts = {
       'quiet': True,
@@ -226,20 +253,21 @@ def get_base_ydl_opts(url=None):
       'geo_bypass': True,
       'extractor_args': yt_extractor_args,
       'js_runtimes': {'node': {}},
+      'remote_components': ['ejs:github'],
       'concurrent_fragment_downloads': 4,
-      'retries': 10,
-      'fragment_retries': 10,
-      'socket_timeout': 15,  # کەمکردنەوەی چاوەڕوانی بۆ خێراکردنی وەڵامدانەوە
+      'retries': 8,
+      'fragment_retries': 8,
+      'socket_timeout': 15,
       'http_headers': {
           'User-Agent': (
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-              ' (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+              ' (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
           ),
           'Accept-Language': 'en-US,en;q=0.9',
       },
   }
 
-  if os.path.exists(COOKIE_PATH):
+  if os.path.exists(COOKIE_PATH) and os.path.getsize(COOKIE_PATH) > 0:
     opts['cookiefile'] = COOKIE_PATH
 
   active_proxy = get_random_proxy()
