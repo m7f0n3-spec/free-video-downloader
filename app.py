@@ -35,6 +35,28 @@ PROXIES = (
     else ([PROXY_URL] if PROXY_URL else [])
 )
 
+PROXIES = (
+    [p.strip() for p in PROXY_LIST_ENV.split(',')]
+    if PROXY_LIST_ENV
+    else ([PROXY_URL] if PROXY_URL else [])
+)
+
+from proxy_manager import ProxyManager
+
+proxy_manager = ProxyManager(PROXIES)
+
+
+def background_proxy_checker(interval_seconds=600):
+  while True:
+    if proxy_manager.all_proxies:
+      proxy_manager.refresh_working_proxies()
+    time.sleep(interval_seconds)
+
+
+if PROXIES:
+  threading.Thread(
+      target=background_proxy_checker, args=(600,), daemon=True
+  ).start()
 
 def get_random_proxy():
   return random.choice(PROXIES) if PROXIES else None
@@ -242,9 +264,11 @@ def get_base_ydl_opts(url=None):
   }
 
   if is_youtube:
-    current_po_token = fetch_po_token()
-    if current_po_token:
-      yt_extractor_args['youtube']['po_token'] = [current_po_token]
+    po_data = fetch_po_token()
+    if po_data.get('token'):
+      yt_extractor_args['youtube']['po_token'] = [po_data['token']]
+    if po_data.get('visitor_data'):
+      yt_extractor_args['youtube']['visitor_data'] = [po_data['visitor_data']]
 
   opts = {
       'quiet': True,
@@ -270,7 +294,7 @@ def get_base_ydl_opts(url=None):
   if os.path.exists(COOKIE_PATH) and os.path.getsize(COOKIE_PATH) > 0:
     opts['cookiefile'] = COOKIE_PATH
 
-  active_proxy = get_random_proxy()
+  active_proxy = proxy_manager.get_next_proxy()
   if active_proxy:
     opts['proxy'] = active_proxy
 
