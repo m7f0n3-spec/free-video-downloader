@@ -195,10 +195,11 @@ COOKIE_PATH = os.path.join(os.path.dirname(__file__), 'cookies.txt')
 
 if COOKIES_CONTENT:
   try:
-    with open(COOKIE_PATH, 'w', encoding='utf-8') as f:
-      f.write(COOKIES_CONTENT)
+    cleaned_cookies = COOKIES_CONTENT.replace("\\n", "\n").strip()
+    with open(COOKIE_PATH, "w", encoding="utf-8") as f:
+      f.write(cleaned_cookies + "\n")
   except Exception as e:
-    print(f'Failed to write COOKIES_CONTENT: {e}')
+    print(f"Failed to write COOKIES_CONTENT: {e}")
 elif YOUTUBE_COOKIES_BASE64:
   try:
     decoded_cookies = base64.b64decode(YOUTUBE_COOKIES_BASE64).decode('utf-8')
@@ -208,98 +209,181 @@ elif YOUTUBE_COOKIES_BASE64:
     print(f'Failed to load cookies: {e}')
 
 
-PO_TOKEN_CACHE = {'token': None, 'expires_at': 0}
+PO_TOKEN_CACHE = {
+    "token": None,
+    "visitor_data": None,
+    "expires_at": 0,
+}
 PO_TOKEN_LOCK = threading.Lock()
 
 
 def fetch_po_token(force_refresh=False):
   if PO_TOKEN:
-    return PO_TOKEN
+    return {"token": PO_TOKEN, "visitor_data": None}
 
   now = time.time()
   with PO_TOKEN_LOCK:
     if (
         not force_refresh
-        and PO_TOKEN_CACHE['token']
-        and now < PO_TOKEN_CACHE['expires_at']
+        and PO_TOKEN_CACHE["token"]
+        and now < PO_TOKEN_CACHE["expires_at"]
     ):
-      return PO_TOKEN_CACHE['token']
+      return {
+          "token": PO_TOKEN_CACHE["token"],
+          "visitor_data": PO_TOKEN_CACHE["visitor_data"],
+      }
 
     try:
-      js_script = os.path.join(os.path.dirname(__file__), 'generate-token.js')
-      if os.path.exists(js_script) and shutil.which('node'):
+      js_script = os.path.join(os.path.dirname(__file__), "generate-token.js")
+      if os.path.exists(js_script) and shutil.which("node"):
         res = subprocess.run(
-            ['node', js_script], capture_output=True, text=True, timeout=12
+            ["node", js_script],
+            capture_output=True,
+            text=True,
+            timeout=28,
         )
         if res.returncode == 0 and res.stdout.strip():
           data = json.loads(res.stdout.strip().splitlines()[-1])
-          token = data.get('poToken')
+          token = data.get("poToken")
+          visitor_data = data.get("visitorData")
           if token:
-            PO_TOKEN_CACHE['token'] = token
-            # بۆ ٣ کاتژمێر کاش دەکرێت تا خاو نەبێتەوە
-            PO_TOKEN_CACHE['expires_at'] = now + (3 * 3600)
-            return token
+            PO_TOKEN_CACHE["token"] = token
+            PO_TOKEN_CACHE["visitor_data"] = visitor_data
+            PO_TOKEN_CACHE["expires_at"] = now + (2 * 3600)
+            return {"token": token, "visitor_data": visitor_data}
         elif res.stderr:
-          print(f'[PO Token Warning]: {res.stderr.strip()}')
+          print(f"[PO Token Warning]: {res.stderr.strip()}")
     except Exception as e:
-      print(f'Error executing generate-token.js: {e}')
+      print(f"[PO Token Error]: {e}")
 
-  return PO_TOKEN_CACHE['token']
+  return {
+      "token": PO_TOKEN_CACHE.get("token"),
+      "visitor_data": PO_TOKEN_CACHE.get("visitor_data"),
+  }
 
 
-def get_base_ydl_opts(url=None):
-  is_youtube = bool(
-      url and ('youtube.com' in url or 'youtu.be' in url or 'shorts' in url)
-  )
+def is_youtube_url(url):
+  if not url:
+    return False
+  u = url.lower()
+  return any(k in u for k in ("youtube.com", "youtu.be", "shorts"))
+
+
+def has_valid_cookies():
+  return os.path.exists(COOKIE_PATH) and os.path.getsize(COOKIE_PATH) > 20
+
+
+def get_base_ydl_opts(url=None, proxy=None, use_cookies=True, clients=None):
+  is_yt = is_youtube_url(url)
 
   yt_extractor_args = {
-      'youtube': {
-          'player_client': ['mweb', 'android', 'web_safari'],
+      "youtube": {
+          "player_client": clients or ["web_safari", "mweb", "android"],
       },
-      'tiktok': {
-          'app_version': '35.1.1',
-          'manifest_app_version': '35.1.1',
-          'download_host': 'v16-webapp-prime.tiktok.com',
+      "tiktok": {
+          "app_version": "35.1.1",
+          "manifest_app_version": "35.1.1",
+          "download_host": "v16-webapp-prime.tiktok.com",
       },
   }
 
-  if is_youtube:
+  if is_yt:
     po_data = fetch_po_token() or {}
-    if po_data.get('token'):
-      yt_extractor_args['youtube']['po_token'] = [po_data['token']]
-    if po_data.get('visitor_data'):
-      yt_extractor_args['youtube']['visitor_data'] = [po_data['visitor_data']]
+    if po_data.get("token"):
+      yt_extractor_args["youtube"]["po_token"] = [po_data["token"]]
+    if po_data.get("visitor_data"):
+      yt_extractor_args["youtube"]["visitor_data"] = [po_data["visitor_data"]]
 
   opts = {
-      'quiet': True,
-      'no_warnings': True,
-      'nocheckcertificate': True,
-      'geo_bypass': True,
-      'extractor_args': yt_extractor_args,
-      'js_runtimes': {'node': {}},
-      'remote_components': ['ejs:github'],
-      'concurrent_fragment_downloads': 4,
-      'retries': 8,
-      'fragment_retries': 8,
-      'socket_timeout': 15,
-      'http_headers': {
-          'User-Agent': (
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-              ' (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+      "quiet": True,
+      "no_warnings": True,
+      "nocheckcertificate": True,
+      "geo_bypass": True,
+      "extractor_args": yt_extractor_args,
+      "js_runtimes": {"node": {}},
+      "remote_components": ["ejs:github"],
+      "concurrent_fragment_downloads": 4,
+      "retries": 4,
+      "fragment_retries": 4,
+      "socket_timeout": 15,
+      "http_headers": {
+          "User-Agent": (
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/124.0.0.0 Safari/537.36"
           ),
-          'Accept-Language': 'en-US,en;q=0.9',
+          "Accept-Language": "en-US,en;q=0.9",
       },
   }
 
-  if os.path.exists(COOKIE_PATH) and os.path.getsize(COOKIE_PATH) > 0:
-    opts['cookiefile'] = COOKIE_PATH
+  if use_cookies and has_valid_cookies():
+    opts["cookiefile"] = COOKIE_PATH
 
-  active_proxy = proxy_manager.get_next_proxy()
-  if active_proxy:
-    opts['proxy'] = active_proxy
+  selected_proxy = proxy if proxy is not None else proxy_manager.get_next_proxy()
+  if selected_proxy:
+    opts["proxy"] = selected_proxy
 
   return opts
 
+def extract_youtube_with_fallback(url, extra_opts=None, max_attempts=3):
+  extra_opts = extra_opts or {}
+  last_err = None
+
+  # پلانەکان بە ڕیز: (use_cookies, clients)
+  plans = [
+      (True, ["web_safari", "mweb", "android"]),
+      (False, ["mweb", "ios", "android"]),
+      (True, ["tv_embedded", "web"]),
+  ]
+
+  candidate_proxies = []
+  if proxy_manager.all_proxies:
+    first_proxy = proxy_manager.get_next_proxy()
+    if first_proxy:
+      candidate_proxies.append(first_proxy)
+    for p in proxy_manager.working_proxies:
+      if p not in candidate_proxies:
+        candidate_proxies.append(p)
+  if not candidate_proxies:
+    candidate_proxies = [None]
+
+  attempts = 0
+  for proxy in candidate_proxies:
+    for use_cookies, clients in plans:
+      attempts += 1
+      if attempts > max_attempts:
+        break
+
+      opts = get_base_ydl_opts(
+          url=url,
+          proxy=proxy,
+          use_cookies=use_cookies,
+          clients=clients,
+      )
+      opts.update(extra_opts)
+
+      try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+          return ydl.extract_info(
+              url, download=not extra_opts.get("skip_download", False)
+          )
+      except Exception as e:
+        last_err = e
+        err_msg = str(e).lower()
+        if proxy and any(
+            k in err_msg
+            for k in (
+                "proxy",
+                "tunnel",
+                "timed out",
+                "connection",
+                "429",
+                "bot",
+            )
+        ):
+          proxy_manager.mark_bad(proxy)
+
+  raise last_err if last_err else Exception("Failed to extract media info")
 
 progress_queues = {}
 
@@ -380,12 +464,17 @@ def get_video_info():
   if not url:
     return jsonify({'error': 'URL is required'}), 400
 
-  ydl_opts = get_base_ydl_opts(url)
-  ydl_opts['skip_download'] = True
-
   try:
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-      info = ydl.extract_info(url, download=False)
+      if is_youtube_url(url):
+        info = extract_youtube_with_fallback(
+            url, extra_opts={'skip_download': True}, max_attempts=3
+        )
+      else:
+        ydl_opts = get_base_ydl_opts(url)
+        ydl_opts['skip_download'] = True
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+          info = ydl.extract_info(url, download=False)
+
       is_playlist = 'entries' in info
       duration = info.get('duration', 0) or 0
       playlist_count = len(info['entries']) if is_playlist else 0
