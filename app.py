@@ -264,7 +264,7 @@ def get_base_ydl_opts(url=None):
   }
 
   if is_youtube:
-    po_data = fetch_po_token()
+    po_data = fetch_po_token() or {}
     if po_data.get('token'):
       yt_extractor_args['youtube']['po_token'] = [po_data['token']]
     if po_data.get('visitor_data'):
