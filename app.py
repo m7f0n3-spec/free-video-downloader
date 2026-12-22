@@ -470,17 +470,15 @@ def get_video_info():
         info = extract_youtube_with_fallback(
             url, extra_opts=ydl_opts, max_attempts=3
         )
-      except Exception as fmt_err:
-        err_l = str(fmt_err).lower()
-        if 'requested format is not available' in err_l or 'format' in err_l:
-          fallback_opts = dict(ydl_opts)
-          fallback_opts['format'] = 'best/b'
-          fallback_opts.pop('merge_output_format', None)
-          info = extract_youtube_with_fallback(
-              url, extra_opts=fallback_opts, max_attempts=3
-          )
-        else:
-          raise
+      except Exception:
+        fallback_opts = dict(ydl_opts)
+        fallback_opts.pop('format', None)
+        fallback_opts.pop('merge_output_format', None)
+        if format_type == 'mp3':
+          fallback_opts['format'] = 'bestaudio/best'
+        info = extract_youtube_with_fallback(
+            url, extra_opts=fallback_opts, max_attempts=3
+        )
     else:
       with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
@@ -590,19 +588,12 @@ def download_video():
   # فۆرماتی خێرا و نەرمتر بۆ ڕێگریکردن لە کێشەی مێرج و خاوپێکان
   if format_type == 'mp3':
     format_spec = 'bestaudio/best'
-    postprocessors.append({
-        'key': 'FFmpegExtractAudio',
-        'preferredcodec': 'mp3',
-        'preferredquality': '128',
-  })
   elif format_type == 'best':
-    format_spec = 'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b'
+    format_spec = 'best/bv*+ba/b'
   else:
     height_val = format_type.replace('p', '')
-    format_spec = (
-        f'bv*[height<={height_val}][ext=mp4]+ba[ext=m4a]/'
-        f'bv*[height<={height_val}]+ba/b[height<={height_val}]/b'
-  )
+    format_spec = f'best[height<={height_val}]/bv*[height<={height_val}]+ba/b'
+  
 
   def progress_hook(d):
     if d['status'] == 'downloading':

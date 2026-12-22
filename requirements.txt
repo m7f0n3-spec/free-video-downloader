@@ -12,7 +12,7 @@ pycryptodomex==3.23.0
 requests==2.34.2
 urllib3==2.7.0
 websockets==17.1
-yt-dlp==2026.8.19
+yt-dlp==2026.12.12
 yt-dlp-ejs==0.8.0
 botocore
 boto3
