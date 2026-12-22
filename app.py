@@ -465,15 +465,25 @@ def get_video_info():
     return jsonify({'error': 'URL is required'}), 400
 
   try:
-      if is_youtube_url(url):
+    if is_youtube_url(url):
+      try:
         info = extract_youtube_with_fallback(
-            url, extra_opts={'skip_download': True}, max_attempts=3
+            url, extra_opts=ydl_opts, max_attempts=3
         )
-      else:
-        ydl_opts = get_base_ydl_opts(url)
-        ydl_opts['skip_download'] = True
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-          info = ydl.extract_info(url, download=False)
+      except Exception as fmt_err:
+        err_l = str(fmt_err).lower()
+        if 'requested format is not available' in err_l or 'format' in err_l:
+          fallback_opts = dict(ydl_opts)
+          fallback_opts['format'] = 'best/b'
+          fallback_opts.pop('merge_output_format', None)
+          info = extract_youtube_with_fallback(
+              url, extra_opts=fallback_opts, max_attempts=3
+          )
+        else:
+          raise
+    else:
+      with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=True)
 
       is_playlist = 'entries' in info
       duration = info.get('duration', 0) or 0
