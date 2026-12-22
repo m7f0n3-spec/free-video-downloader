@@ -584,12 +584,15 @@ def download_video():
         'key': 'FFmpegExtractAudio',
         'preferredcodec': 'mp3',
         'preferredquality': '128',
-    })
+  })
   elif format_type == 'best':
-    format_spec = 'bv*+ba/b'
+    format_spec = 'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b'
   else:
     height_val = format_type.replace('p', '')
-    format_spec = f'bv*[height<={height_val}]+ba/b[height<={height_val}]/b'
+    format_spec = (
+        f'bv*[height<={height_val}][ext=mp4]+ba[ext=m4a]/'
+        f'bv*[height<={height_val}]+ba/b[height<={height_val}]/b'
+  )
 
   def progress_hook(d):
     if d['status'] == 'downloading':
